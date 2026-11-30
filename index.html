@@ -75,6 +75,15 @@ textarea{min-height:76px;resize:vertical}
 .client{background:var(--blue-soft);border-radius:10px;padding:14px;display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px}
 .client dt{font-weight:700;color:var(--blue-dark);text-transform:uppercase;font-size:11px;letter-spacing:.04em;padding-top:2px}
 .client dd{margin:0;overflow-wrap:anywhere}
+#cam{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
+#cam[hidden]{display:none}
+#camVideo{flex:1;min-height:0;width:100%;object-fit:cover;background:#000}
+.camTop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px 12px;color:#fff;font-weight:700}
+.camTop button{width:44px;height:44px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:22px}
+.camBar{display:flex;align-items:center;justify-content:space-between;padding:16px 20px calc(env(safe-area-inset-bottom,0px) + 18px);background:#000}
+.camBar .btn{min-width:90px}.camSp{min-width:90px}
+#camShot{width:72px;height:72px;border-radius:50%;border:5px solid #fff;background:#EA1C25;box-shadow:0 0 0 3px #000 inset}
+#camShot:active{transform:scale(.92)}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .photo{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
 .photo .im{position:relative;aspect-ratio:4/3;background:#000}
@@ -128,6 +137,7 @@ details.cat>summary .cnt{margin-left:auto;font-weight:600;color:var(--mute)}
 <div class="toast" id="toast" hidden role="status"></div>
 <input type="file" id="photoInput" accept="image/*" multiple hidden>
 <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
+<div id="cam" hidden><video id="camVideo" autoplay playsinline muted></video><div class="camTop"><span id="camCount">0 fotos</span><button type="button" id="camFlip" aria-label="Cambiar cámara">⟳</button></div><div class="camBar"><button type="button" id="camClose" class="btn ghost">Listo</button><button type="button" id="camShot" aria-label="Sacar foto"></button><span class="camSp"></span></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pptxgenjs/3.12.0/pptxgen.bundle.js"></script>
@@ -487,6 +497,33 @@ function compress(file){
       const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(i,0,0,w,h);URL.revokeObjectURL(url);res({w,h,dataUrl:c.toDataURL('image/jpeg',0.72)});};
     i.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('img'));};i.src=url;});
 }
+let camStream=null,camFacing='environment',camN=0,camBusy=false;
+async function startCam(){
+  stopCamStream();
+  const tries=[{video:{facingMode:{exact:camFacing},width:{ideal:1920},height:{ideal:1080}}},{video:{facingMode:{ideal:camFacing},width:{ideal:1920},height:{ideal:1080}}},{video:true}];
+  let err;
+  for(const c of tries){try{camStream=await navigator.mediaDevices.getUserMedia(c);break;}catch(e){err=e;}}
+  if(!camStream)throw err||new Error('cam');
+  const v=$('camVideo');v.srcObject=camStream;try{await v.play();}catch(e){}
+}
+function stopCamStream(){if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
+async function openCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('camInput').click();return;}
+  camN=0;camFacing='environment';$('camCount').textContent='0 fotos';
+  try{await startCam();$('cam').hidden=false;}
+  catch(e){stopCamStream();toast('No se pudo abrir la cámara, uso la del teléfono');$('camInput').click();}
+}
+function closeCam(){stopCamStream();$('cam').hidden=true;$('camVideo').srcObject=null;if(camN){markDirty();renderVisit();toast(camN+' foto(s) agregada(s)');}}
+$('camClose').addEventListener('click',closeCam);
+$('camFlip').addEventListener('click',async()=>{camFacing=camFacing==='environment'?'user':'environment';try{await startCam();}catch(e){toast('No se pudo cambiar de cámara');}});
+$('camShot').addEventListener('click',()=>{
+  const v=$('camVideo');if(camBusy||!v.videoWidth||!S.cur)return;camBusy=true;
+  const max=1280,s=Math.min(1,max/Math.max(v.videoWidth,v.videoHeight));const w=Math.round(v.videoWidth*s),h=Math.round(v.videoHeight*s);
+  const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(v,0,0,w,h);
+  S.cur.photos.push({id:uid(),linea:S.cur.lineas[S.idx],sec:pendingSec,note:'',w,h,dataUrl:c.toDataURL('image/jpeg',0.72)});
+  camN++;$('camCount').textContent=camN+(camN===1?' foto':' fotos');markDirty();
+  v.style.opacity=.3;setTimeout(()=>{v.style.opacity=1;camBusy=false;},120);
+});
 ['photoInput','camInput'].forEach(id=>$(id).addEventListener('change',async ev=>{
   const files=[...(ev.target.files||[])];ev.target.value='';
   if(!files.length||!S.cur)return;
@@ -695,7 +732,7 @@ function act(name,el){
       getPos().then(p=>{hideToast();v.gps=p;markDirty();renderVisit();toast('Ubicación registrada.');},e=>{hideToast();geoError(e);});
       break;
     case 'mixclear':{const box=el.closest('[data-mix]');const d=bd(box.dataset.linea)[box.dataset.mix];d.mix={};markDirty();refreshMix(box);break;}
-    case 'camphoto':pendingSec=el.dataset.sec;$('camInput').click();break;
+    case 'camphoto':pendingSec=el.dataset.sec;openCam();break;
     case 'addphoto':pendingSec=el.dataset.sec;$('photoInput').click();break;
     case 'delphoto':v.photos=v.photos.filter(p=>p.id!==el.dataset.id);markDirty();renderVisit();break;
     case 'export':
