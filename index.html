@@ -262,10 +262,12 @@ function lineStatus(l){
   const d=bd(l);let n=0;if(d.gp.presente)n++;if(d.ex.tiene)n++;if(photosOf(l).length)n++;
   return n===3?'full':(n>0?'part':'');
 }
+function lineaTocada(l){const d=bd(l);return !!(d.gp.presente||d.ex.tiene||photosOf(l).length||d.obs);}
+function lineasRel(v){return v.lineas.filter(lineaTocada);}
 function missingList(v){
   const out=[];
   if(!v.cliente)out.push('Falta elegir el cliente');
-  v.lineas.forEach(l=>{
+  lineasRel(v).forEach(l=>{
     const d=bd(l);const m=[];
     if(!d.gp.presente)m.push('góndola');
     else if(d.gp.presente==='Sí'){if(!d.gp.mixOk)m.push('mix de góndola');else if(d.gp.mixOk==='No'&&!mixStats(l,'gp').no)m.push('marcar los artículos faltantes del mix de góndola');}
@@ -288,7 +290,7 @@ function textSummary(v){
   const c=v.cliente;
   const L=['STORE CHECK - '+(c.fantasia||c.razon)+' (Cód '+c.cod+')','Razón social: '+c.razon,'Fecha: '+fmtDate(v.fecha)+(v.relevador?' | Relevó: '+v.relevador:''),
     'Supervisor: '+c.sup[0]+' - '+c.sup[1]+' | Coordinador: '+c.coo[0]+' - '+c.coo[1],'Canal: '+(canalEfectivo(v)||c.canalMaestro),''];
-  v.lineas.forEach(l=>{
+  lineasRel(v).forEach(l=>{
     L.push(l.toUpperCase());
     gpRows(l).slice(1).forEach(r=>L.push('  Góndola - '+r[0]+': '+r[1]));
     exRows(l).slice(1).forEach(r=>L.push('  Exhibición - '+r[0]+': '+r[1]));
@@ -435,8 +437,8 @@ function renderExport(){
   const c=v.cliente;
   const canShare=!!(navigator.canShare&&navigator.share);
   let h='<div class="stack"><section class="card"><h2>'+esc(c?(c.fantasia||c.razon):'Sin cliente')+'</h2><div class="note">'+(c?'Cód '+esc(c.cod)+' · ':'')+fmtDate(v.fecha)+(v.relevador?' · '+esc(v.relevador):'')+'</div>'+
-    '<div class="tiles"><div class="tile"><b>'+v.lineas.length+'</b><span>líneas</span></div><div class="tile"><b>'+v.photos.length+'</b><span>fotos</span></div><div class="tile"><b>'+Math.max(0,v.lineas.length-miss.filter(m=>m.indexOf(': falta')>0).length)+'/'+v.lineas.length+'</b><span>líneas completas</span></div></div>'+
-    (miss.length?'<div class="warnbox">Falta completar:<ul>'+miss.map(m=>'<li>'+esc(m)+'</li>').join('')+'</ul></div>':'<span class="pill done" style="align-self:flex-start">Todo completo</span>')+
+    '<div class="tiles"><div class="tile"><b>'+lineasRel(v).length+'</b><span>líneas relevadas</span></div><div class="tile"><b>'+v.photos.length+'</b><span>fotos</span></div><div class="tile"><b>'+Math.max(0,lineasRel(v).length-miss.filter(m=>m.indexOf(': falta')>0).length)+'/'+lineasRel(v).length+'</b><span>líneas completas</span></div></div>'+
+    (v.lineas.length>lineasRel(v).length?'<div class="note">Sin relevar (no irán en el informe): '+esc(v.lineas.filter(l=>!lineaTocada(l)).join(', '))+'</div>':'')+(miss.length?'<div class="warnbox">Falta completar:<ul>'+miss.map(m=>'<li>'+esc(m)+'</li>').join('')+'</ul></div>':'<span class="pill done" style="align-self:flex-start">Todo completo</span>')+
     '</section><section class="card"><h3>Generar informe</h3><div class="row"><button class="btn" data-act="pdf">Descargar PDF</button><button class="btn" data-act="pptx">Descargar PowerPoint</button>'+
     (canShare?'<button class="btn ghost" data-act="sharepdf">Compartir PDF</button>':'')+'<button class="btn ghost" data-act="copy">Copiar resumen</button></div>'+
     '<p class="note">El informe sigue la plantilla de Store Check: portada, datos del PDV y, por línea, góndola, exhibiciones, mix faltante y fotos.</p></section></div>';
@@ -512,7 +514,7 @@ function kvSlide(title,rows,labelW,size,y0,step){
 function buildSlides(v){
   const c=v.cliente,slides=[];
   // 1. portada
-  slides.push(decor().concat([T(0,300,1440,'STORE CHECK',79,true,BLUE,'center'),T(224,540,1000,'BRAND: '+v.lineas.join(', '),30,false,INK)]));
+  slides.push(decor().concat([T(0,300,1440,'STORE CHECK',79,true,BLUE,'center'),T(224,540,1000,'BRAND: '+lineasRel(v).join(', '),30,false,INK)]));
   // 2. datos
   const cr=clientRows(v);
   const p2=decor().concat([R(154,90,1132,1.2,GRAYL)]);
@@ -520,7 +522,7 @@ function buildSlides(v){
     const val=String(r[1]);const sz=Math.max(20,Math.min(34,Math.floor(760/(val.length*0.6))));p2.push(T(580,y+(38-sz)/2+2,760,val,sz,false,INK));});
   slides.push(p2);
   // 3. por línea
-  v.lineas.forEach(l=>{
+  lineasRel(v).forEach(l=>{
     const d=bd(l);
     const sect=(title,rows,sec,presente)=>{
       const ftitle=(sec==='gp'?'Góndola':'Exhibiciones')+' ('+l+')';
