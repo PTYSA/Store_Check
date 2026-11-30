@@ -223,10 +223,8 @@ let saveTimer;
 function setSave(t){$('saveState').textContent=t;}
 function markDirty(){if(!S.cur)return;S.cur.updated=Date.now();setSave('Guardando…');clearTimeout(saveTimer);saveTimer=setTimeout(()=>dbPut(S.cur).then(()=>setSave(idbOk?'Guardado en este dispositivo':'Sin guardado local')),400);}
 function newVisit(){return {id:uid(),fecha:todayISO(),relevador:lsGet('sc_relevador'),cliente:null,canalOverride:'',gps:null,lineas:[],data:{},photos:[],status:'draft',updated:Date.now()};}
-const CO_LINEAS=['Rayovac','Rayovac USA'];
-const CO_CANALES=['Autoservicios Cadena','Supermercado Cadena','Supermercado Independiente','Supermercado Mayorista'];
-const hasCO=l=>CO_LINEAS.includes(l)&&CO_CANALES.includes(canalEfectivo(S.cur));
-function bd(l){const d=S.cur.data;if(!d[l])d[l]={gp:{mix:{}},ex:{tipos:[],mix:{}},co:{mix:{}},obs:''};const x=d[l];if(!x.co)x.co={mix:{}};if(!x.co.mix)x.co.mix={};if(!x.gp.mix)x.gp.mix={};if(!x.ex.mix)x.ex.mix={};if(!x.ex.tipos)x.ex.tipos=[];return x;}
+const isPilas=l=>l==='Rayovac'||l==='Rayovac USA';
+function bd(l){const d=S.cur.data;if(!d[l])d[l]={gp:{mix:{}},ex:{tipos:[],mix:{}},obs:''};const x=d[l];if(!x.gp.mix)x.gp.mix={};if(!x.ex.mix)x.ex.mix={};if(!x.ex.tipos)x.ex.tipos=[];return x;}
 const getPath=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function setPath(o,p,v){const ks=p.split('.');const last=ks.pop();const t=ks.reduce((a,k)=>{if(a[k]==null)a[k]={};return a[k];},o);t[last]=v;}
 const photosOf=(l,sec)=>S.cur.photos.filter(p=>p.linea===l&&(!sec||p.sec===sec));
@@ -248,9 +246,10 @@ function mixText(l,sec){
 function gpRows(l){
   const g=bd(l).gp;
   if(g.presente==='No')return [['Línea',l],['Mix','No está presente en góndola'],['Planograma','-'],['Precio','-'],['POP','-']];
-  return [['Línea',l],['Mix',g.presente?mixText(l,'gp'):'Sin relevar'],['Planograma',g.plano||'Sin relevar'],
+  const pil=isPilas(l)?[['Góndola principal',g.coPrincipal==='Sí'?'Check out (caja)'+(g.cajas?' - '+g.cajas+' caja(s) con la marca':''):g.coPrincipal==='No'?'Góndola / espacio de pilas (no es el check out)':'Sin relevar']]:[];
+  return [['Línea',l]].concat(pil,[['Mix',g.presente?mixText(l,'gp'):'Sin relevar'],['Planograma',g.plano||'Sin relevar'],
     ['Precio',(g.precio||'Sin relevar')+(g.precio==='Con precio'&&g.precioTxt?' ('+g.precioTxt+')':'')],
-    ['POP',(g.pop||'Sin relevar')+(g.pop==='Sí'&&g.popTxt?' ('+g.popTxt+')':'')]];
+    ['POP',(g.pop||'Sin relevar')+(g.pop==='Sí'&&g.popTxt?' ('+g.popTxt+')':'')]]);
 }
 function exRows(l){
   const e=bd(l).ex;
@@ -261,18 +260,11 @@ function exRows(l){
     ['POP',(e.material||'Sin relevar')+(e.pop==='Sí'&&e.popTxt?' ('+e.popTxt+')':'')],
     ['Zona estratégica',(e.zona||'Sin relevar')+(e.zona==='Sí'&&e.zonaTxt?' ('+e.zonaTxt+')':'')]];
 }
-function coRows(l){
-  const c=bd(l).co;
-  if(c.tiene!=='Sí')return [['Línea',l],['Check out',c.tiene==='No'?'No tiene espacio en caja':'Sin relevar']];
-  return [['Línea',l],['Cajas con producto',c.cajas||'Sin relevar'],['Mix',mixText(l,'co')],
-    ['Precio',(c.precio||'Sin relevar')+(c.precio==='Con precio'&&c.precioTxt?' ('+c.precioTxt+')':'')],
-    ['POP / material',(c.pop||'Sin relevar')+(c.pop==='Sí'&&c.popTxt?' ('+c.popTxt+')':'')]];
-}
 function lineStatus(l){
-  const d=bd(l);let n=0;if(d.gp.presente)n++;if(d.ex.tiene)n++;if(photosOf(l).length)n++;if(hasCO(l)&&d.co.tiene)n++;
-  return n===(hasCO(l)?4:3)?'full':(n>0?'part':'');
+  const d=bd(l);let n=0;if(d.gp.presente)n++;if(d.ex.tiene)n++;if(photosOf(l).length)n++;
+  return n===3?'full':(n>0?'part':'');
 }
-function lineaTocada(l){const d=bd(l);return !!(d.gp.presente||d.ex.tiene||d.co.tiene||photosOf(l).length||d.obs);}
+function lineaTocada(l){const d=bd(l);return !!(d.gp.presente||d.ex.tiene||photosOf(l).length||d.obs);}
 function lineasRel(v){return v.lineas.filter(lineaTocada);}
 function missingList(v){
   const out=[];
@@ -283,8 +275,6 @@ function missingList(v){
     else if(d.gp.presente==='Sí'){if(!d.gp.mixOk)m.push('mix de góndola');else if(d.gp.mixOk==='No'&&!mixStats(l,'gp').no)m.push('marcar los artículos faltantes del mix de góndola');}
     if(!d.ex.tiene)m.push('exhibición adicional');
     else if(d.ex.tiene==='Sí'){if(!d.ex.mixOk)m.push('mix de exhibición');else if(d.ex.mixOk==='No'&&!mixStats(l,'ex').no)m.push('marcar los artículos faltantes del mix de exhibición');}
-    if(hasCO(l)){if(!d.co.tiene)m.push('check out (caja)');
-      else if(d.co.tiene==='Sí'){if(!d.co.mixOk)m.push('mix de check out');else if(d.co.mixOk==='No'&&!mixStats(l,'co').no)m.push('marcar los artículos faltantes del mix de check out');}}
     if(!photosOf(l).length)m.push('fotos');
     if(m.length)out.push(l+': falta '+m.join(', '));
   });
@@ -306,7 +296,6 @@ function textSummary(v){
     L.push(l.toUpperCase());
     gpRows(l).slice(1).forEach(r=>L.push('  Góndola - '+r[0]+': '+r[1]));
     exRows(l).slice(1).forEach(r=>L.push('  Exhibición - '+r[0]+': '+r[1]));
-    if(hasCO(l))coRows(l).slice(1).forEach(r=>L.push('  Check out - '+r[0]+': '+r[1]));
     if(bd(l).obs)L.push('  Obs: '+bd(l).obs);
     L.push('  Fotos: '+photosOf(l).length,'');
   });
@@ -414,7 +403,7 @@ function renderVisit(){
     if(S.idx>=v.lineas.length)S.idx=0;
     const l=v.lineas[S.idx],d=bd(l),g=d.gp,e=d.ex;
     h+='<div class="tabs" role="tablist">'+v.lineas.map((x,i)=>'<button class="tab" role="tab" data-act="tab" data-i="'+i+'" aria-selected="'+(i===S.idx)+'"><span class="dot '+lineStatus(x)+'"></span>'+esc(x)+'</button>').join('')+'</div>';
-    h+='<section class="card"><h3>Góndola primaria<span class="sub">'+esc(l)+'</span></h3>'+field('¿Está presente en góndola?',seg('gp.presente',OPT.si,g.presente));
+    h+='<section class="card"><h3>Góndola primaria<span class="sub">'+esc(l)+'</span></h3>'+(isPilas(l)?field('¿La góndola principal es el check out (caja)?',seg('gp.coPrincipal',OPT.si,g.coPrincipal))+(g.coPrincipal==='Sí'?field('¿Cuántas cajas tienen la marca?',txt('gp.cajas',g.cajas,'Cantidad de cajas (ej: 3 de 5)')):''):field('¿Está presente en góndola?',seg('gp.presente',OPT.si,g.presente)));
     if(g.presente==='Sí'){
       h+=field('¿Cumple el mix?',seg('gp.mixOk',OPT.si,g.mixOk)+(g.mixOk==='No'?'<span class="note">Marcá solo los artículos que faltan.</span>'+mixBlock(l,'gp'):''))+field('Planograma',seg('gp.plano',OPT.plano,g.plano))+
         field('Precio',seg('gp.precio',OPT.precio,g.precio)+(g.precio==='Con precio'?txt('gp.precioTxt',g.precioTxt,'Precio relevado (opcional)'):''))+
@@ -430,17 +419,6 @@ function renderVisit(){
         field('Zona estratégica',seg('ex.zona',OPT.si,e.zona)+(e.zona==='Sí'?txt('ex.zonaTxt',e.zonaTxt,'Especificar (cabecera, caja, entrada...)'):''));
     }
     h+=field('Fotos de exhibición',photoGrid(l,'ex'))+'</section>';
-    if(hasCO(l)){
-      const c=d.co;
-      h+='<section class="card"><h3>Check out (caja)<span class="sub">'+esc(l)+'</span></h3>'+field('¿Tiene espacio en check out?',seg('co.tiene',OPT.si,c.tiene));
-      if(c.tiene==='Sí'){
-        h+=field('Cajas con producto',txt('co.cajas',c.cajas,'Ej: 3 de 5 cajas'))+
-          field('¿Cumple el mix?',seg('co.mixOk',OPT.si,c.mixOk)+(c.mixOk==='No'?'<span class="note">Marcá solo los artículos que faltan.</span>'+mixBlock(l,'co'):''))+
-          field('Precio',seg('co.precio',OPT.precio,c.precio)+(c.precio==='Con precio'?txt('co.precioTxt',c.precioTxt,'Precio relevado (opcional)'):''))+
-          field('POP / material',seg('co.pop',OPT.si,c.pop)+(c.pop==='Sí'?txt('co.popTxt',c.popTxt,'¿Qué material?'):''));
-      }
-      h+=field('Fotos de check out',photoGrid(l,'co'))+'</section>';
-    }
     h+='<section class="card"><h3>Observaciones<span class="sub">'+esc(l)+'</span></h3><textarea id="f_obs" data-in="obs" aria-label="Observaciones">'+esc(d.obs)+'</textarea></section>';
     h+='<div class="row"><button class="btn ghost" data-act="prevb"'+(S.idx===0?' disabled':'')+'>Línea anterior</button><button class="btn ghost" data-act="nextb"'+(S.idx>=v.lineas.length-1?' disabled':'')+' style="margin-left:auto">Línea siguiente</button></div>';
   }else{
@@ -549,7 +527,7 @@ function buildSlides(v){
   lineasRel(v).forEach(l=>{
     const d=bd(l);
     const sect=(title,rows,sec,presente)=>{
-      const ftitle=(sec==='gp'?'Góndola':sec==='co'?'Check Out':'Exhibiciones')+' ('+l+')';
+      const ftitle=(sec==='gp'?'Góndola':'Exhibiciones')+' ('+l+')';
       slides.push(kvSlide(title,rows,l==='Rayovac USA'?330:300,28,200,50).concat(d.obs&&sec==='gp'?[T(61.6,600,1000,'Observaciones: '+d.obs,20,false,MUTC)]:[]));
       if(presente){
         const falt=mixStats(l,sec).falt;
@@ -579,7 +557,6 @@ function buildSlides(v){
     };
     sect('Góndola Primaria',gpRows(l),'gp',d.gp.presente==='Sí');
     sect('Exhibiciones Adicionales',exRows(l),'ex',d.ex.tiene==='Sí');
-    if(hasCO(l))sect('Check Out',coRows(l),'co',d.co.tiene==='Sí');
   });
   return slides;
 }
@@ -665,6 +642,7 @@ app.addEventListener('click',ev=>{
     if(box.dataset.multi){const arr=(getPath(d,path)||[]).slice();const i=arr.indexOf(val);if(i>-1)arr.splice(i,1);else arr.push(val);setPath(d,path,arr);}
     else setPath(d,path,getPath(d,path)===val?'':val);
     const sec=path.split('.')[0];
+    if(path==='gp.coPrincipal'){d.gp.presente=d.gp.coPrincipal?'Sí':'';}
     if(path==='gp.mixOk'||path==='ex.mixOk'){
       const x=d[sec];
       if(x.mixOk==='No'){x.plano='No cumple';x.planoAuto=true;}
