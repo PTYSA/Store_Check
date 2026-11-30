@@ -127,6 +127,7 @@ details.cat>summary .cnt{margin-left:auto;font-weight:600;color:var(--mute)}
 <div class="bar" id="bar" hidden></div>
 <div class="toast" id="toast" hidden role="status"></div>
 <input type="file" id="photoInput" accept="image/*" multiple hidden>
+<input type="file" id="camInput" accept="image/*" capture="environment" hidden>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pptxgenjs/3.12.0/pptxgen.bundle.js"></script>
@@ -368,7 +369,7 @@ function refreshMix(box){
 }
 function photoGrid(l,sec){
   const ph=photosOf(l,sec);
-  return '<div class="row"><button type="button" class="btn small ghost" data-act="addphoto" data-sec="'+sec+'">+ Agregar fotos</button><span class="note">'+ph.length+' cargadas</span></div>'+
+  return '<div class="row"><button type="button" class="btn small" data-act="camphoto" data-sec="'+sec+'">📷 Tomar foto</button><button type="button" class="btn small ghost" data-act="addphoto" data-sec="'+sec+'">🖼 Galería (varias)</button><span class="note">'+ph.length+' cargadas</span></div>'+
     (ph.length?'<div class="photos">'+ph.map(p=>'<div class="photo"><div class="im"><img src="'+p.dataUrl+'" alt="Foto de '+esc(l)+'"><button class="x" data-act="delphoto" data-id="'+p.id+'" aria-label="Quitar foto">×</button></div><input type="text" data-photo="'+p.id+'" value="'+esc(p.note)+'" placeholder="Comentario" aria-label="Comentario de la foto"></div>').join('')+'</div>':'');
 }
 
@@ -479,14 +480,14 @@ function compress(file){
       const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(i,0,0,w,h);URL.revokeObjectURL(url);res({w,h,dataUrl:c.toDataURL('image/jpeg',0.72)});};
     i.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('img'));};i.src=url;});
 }
-$('photoInput').addEventListener('change',async ev=>{
+['photoInput','camInput'].forEach(id=>$(id).addEventListener('change',async ev=>{
   const files=[...(ev.target.files||[])];ev.target.value='';
   if(!files.length||!S.cur)return;
   const l=S.cur.lineas[S.idx],sec=pendingSec;let n=0,fail=0;
   toast('Procesando '+files.length+' foto(s)…',0);
   for(const f of files){try{const r=await compress(f);S.cur.photos.push({id:uid(),linea:l,sec,note:'',w:r.w,h:r.h,dataUrl:r.dataUrl});n++;}catch(e){fail++;}}
   markDirty();renderVisit();toast(n+' foto(s) agregada(s)'+(fail?' · '+fail+' no se pudieron leer':''));
-});
+}));
 
 /* ================= informe: modelo de láminas ================= */
 /* Cada lámina es una lista de primitivas en puntos sobre 1440x810, igual que la plantilla. */
@@ -686,6 +687,7 @@ function act(name,el){
       getPos().then(p=>{hideToast();v.gps=p;markDirty();renderVisit();toast('Ubicación registrada.');},e=>{hideToast();geoError(e);});
       break;
     case 'mixclear':{const box=el.closest('[data-mix]');const d=bd(box.dataset.linea)[box.dataset.mix];d.mix={};markDirty();refreshMix(box);break;}
+    case 'camphoto':pendingSec=el.dataset.sec;$('camInput').click();break;
     case 'addphoto':pendingSec=el.dataset.sec;$('photoInput').click();break;
     case 'delphoto':v.photos=v.photos.filter(p=>p.id!==el.dataset.id);markDirty();renderVisit();break;
     case 'export':
