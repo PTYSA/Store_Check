@@ -107,7 +107,7 @@ details.cat>summary .cnt{margin-left:auto;font-weight:600;color:var(--mute)}
 .mx{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line)}
 .mx .nm{flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere}
 .mx .nm small{display:block;color:var(--mute);font-size:11px}
-.mx button{width:52px;min-height:44px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:700;font-size:13px}
+.mx button{width:70px;min-height:44px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:700;font-size:13px}
 .mx.s1 .y{background:var(--good);border-color:var(--good);color:#fff}
 .mx.s0 .n{background:var(--bad);border-color:var(--bad);color:#fff}
 .mx.s0 .nm{color:var(--bad)}
@@ -209,6 +209,7 @@ function canalEfectivo(v){
   if(!v.cliente)return '';
   return DB.canalmap[v.cliente.canalMaestro]||'';
 }
+function lineasDisponibles(v){const c=canalEfectivo(v);return LINEAS.filter(l=>mixItems(l,c).length>0);}
 function mixItems(linea,canal){
   if(!DB.mix||!canal)return[];
   const ci=DB.mix.canales.indexOf(canal);if(ci<0)return[];
@@ -220,7 +221,7 @@ const S={view:'home',visits:[],cur:null,idx:0,confirmDel:null,near:null,results:
 let saveTimer;
 function setSave(t){$('saveState').textContent=t;}
 function markDirty(){if(!S.cur)return;S.cur.updated=Date.now();setSave('Guardando…');clearTimeout(saveTimer);saveTimer=setTimeout(()=>dbPut(S.cur).then(()=>setSave(idbOk?'Guardado en este dispositivo':'Sin guardado local')),400);}
-function newVisit(){return {id:uid(),fecha:todayISO(),relevador:lsGet('sc_relevador'),cliente:null,canalOverride:'',gps:null,lineas:LINEAS.slice(),data:{},photos:[],status:'draft',updated:Date.now()};}
+function newVisit(){return {id:uid(),fecha:todayISO(),relevador:lsGet('sc_relevador'),cliente:null,canalOverride:'',gps:null,lineas:[],data:{},photos:[],status:'draft',updated:Date.now()};}
 function bd(l){const d=S.cur.data;if(!d[l])d[l]={gp:{mix:{}},ex:{tipos:[],mix:{}},obs:''};const x=d[l];if(!x.gp.mix)x.gp.mix={};if(!x.ex.mix)x.ex.mix={};if(!x.ex.tipos)x.ex.tipos=[];return x;}
 const getPath=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function setPath(o,p,v){const ks=p.split('.');const last=ks.pop();const t=ks.reduce((a,k)=>{if(a[k]==null)a[k]={};return a[k];},o);t[last]=v;}
@@ -228,16 +229,17 @@ const photosOf=(l,sec)=>S.cur.photos.filter(p=>p.linea===l&&(!sec||p.sec===sec))
 
 /* ================= lógica de reporte ================= */
 function mixStats(l,sec){
-  const items=mixItems(l,canalEfectivo(S.cur));const st=bd(l)[sec].mix;
-  let si=0,no=0;const falt=[];
-  items.forEach(it=>{const s=st[it[0]];if(s===1)si++;else if(s===0){no++;falt.push(it);}});
-  return {total:items.length,si,no,sin:items.length-si-no,falt};
+  const items=mixItems(l,canalEfectivo(S.cur));const x=bd(l)[sec];
+  const falt=x.mixOk==='No'?items.filter(it=>x.mix[it[0]]===0):[];
+  return {total:items.length,no:falt.length,si:items.length-falt.length,falt};
 }
 function mixText(l,sec){
-  const m=mixStats(l,sec);
-  if(!m.total)return 'Sin artículos de mix definidos para este canal';
-  const pct=Math.round(m.si*100/m.total);
-  return m.si+' de '+m.total+' artículos presentes ('+pct+'%)'+(m.sin?' - '+m.sin+' sin relevar':'');
+  const x=bd(l)[sec];const m=mixStats(l,sec);
+  if(!x.mixOk)return 'Sin relevar';
+  if(!m.total)return x.mixOk==='Sí'?'Cumple':'No cumple';
+  if(x.mixOk==='Sí')return 'Cumple: '+m.total+' de '+m.total+' artículos presentes (100%)';
+  const pct=m.no?Math.min(99,Math.round(m.si*100/m.total)):100;
+  return m.no?'No cumple: faltan '+m.no+' de '+m.total+' artículos ('+pct+'% presente)':'No cumple (faltantes sin especificar)';
 }
 function gpRows(l){
   const g=bd(l).gp;
@@ -265,8 +267,9 @@ function missingList(v){
   v.lineas.forEach(l=>{
     const d=bd(l);const m=[];
     if(!d.gp.presente)m.push('góndola');
-    else if(d.gp.presente==='Sí'&&mixStats(l,'gp').sin>0)m.push(mixStats(l,'gp').sin+' artículos de mix sin marcar');
+    else if(d.gp.presente==='Sí'){if(!d.gp.mixOk)m.push('mix de góndola');else if(d.gp.mixOk==='No'&&!mixStats(l,'gp').no)m.push('marcar los artículos faltantes del mix de góndola');}
     if(!d.ex.tiene)m.push('exhibición adicional');
+    else if(d.ex.tiene==='Sí'){if(!d.ex.mixOk)m.push('mix de exhibición');else if(d.ex.mixOk==='No'&&!mixStats(l,'ex').no)m.push('marcar los artículos faltantes del mix de exhibición');}
     if(!photosOf(l).length)m.push('fotos');
     if(m.length)out.push(l+': falta '+m.join(', '));
   });
@@ -339,28 +342,29 @@ function gpsBlock(v){
 
 function mixBlock(l,sec){
   const canal=canalEfectivo(S.cur);const items=mixItems(l,canal);
-  if(!canal)return '<p class="note">Elegí el canal arriba para ver el mix de esta línea.</p>';
   if(!items.length)return '<p class="note">Esta línea no tiene artículos de mix definidos para el canal “'+esc(canal)+'”.</p>';
   const cats={};items.forEach(it=>{(cats[it[2]||'Sin categoría']=cats[it[2]||'Sin categoría']||[]).push(it);});
   const names=Object.keys(cats).sort();
   const openAll=items.length<=40;
-  let h='<div data-mix="'+sec+'" data-linea="'+esc(l)+'" class="stack" style="gap:10px"><div class="mixhead"><div class="sum" data-sum></div><div class="meter"><i class="m-si"></i><i class="m-no"></i></div><div class="row"><button type="button" class="btn small ghost" data-act="mixall">Marcar todo presente</button><button type="button" class="btn small ghost" data-act="mixclear">Limpiar</button></div></div>';
+  let h='<div data-mix="'+sec+'" data-linea="'+esc(l)+'" class="stack" style="gap:10px"><div class="mixhead"><div class="sum" data-sum></div><div class="meter"><i class="m-no"></i></div>'+
+    (items.length>12?'<input type="search" data-filter placeholder="Buscar artículo" aria-label="Buscar artículo" autocomplete="off">':'')+
+    '<div class="row"><button type="button" class="btn small ghost" data-act="mixclear">Limpiar marcas</button></div></div>';
   names.forEach(n=>{
-    h+='<details class="cat"'+(openAll?' open':'')+' data-cat="'+esc(n)+'"><summary>'+esc(n)+'<span class="cnt"></span></summary>'+cats[n].map(it=>'<div class="mx" data-sku="'+esc(it[0])+'"><div class="nm">'+esc(it[1])+'<small>'+esc(it[0])+(it[4]?' · '+esc(it[4]):'')+'</small></div><button type="button" class="y" data-mx="1" aria-label="Presente">Sí</button><button type="button" class="n" data-mx="0" aria-label="Falta">No</button></div>').join('')+'</details>';
+    h+='<details class="cat"'+(openAll?' open':'')+' data-cat="'+esc(n)+'"><summary>'+esc(n)+'<span class="cnt"></span></summary>'+cats[n].map(it=>'<div class="mx" data-sku="'+esc(it[0])+'"><div class="nm">'+esc(it[1])+'<small>'+esc(it[0])+(it[4]?' · '+esc(it[4]):'')+'</small></div><button type="button" class="n" data-mx="0" aria-label="Marcar como faltante">Falta</button></div>').join('')+'</details>';
   });
   return h+'</div>';
 }
 function refreshMix(box){
   const l=box.dataset.linea,sec=box.dataset.mix;const st=bd(l)[sec].mix;
-  let si=0,no=0,tot=0;
+  let no=0,tot=0;
   box.querySelectorAll('details.cat').forEach(d=>{
-    let a=0,n=0;const rows=d.querySelectorAll('.mx');
-    rows.forEach(r=>{const s=st[r.dataset.sku];r.classList.toggle('s1',s===1);r.classList.toggle('s0',s===0);if(s===1)a++;else if(s===0)n++;});
-    d.querySelector('.cnt').textContent=a+'/'+rows.length;
-    si+=a;no+=n;tot+=rows.length;
+    let n=0;const rows=d.querySelectorAll('.mx');
+    rows.forEach(r=>{const f=st[r.dataset.sku]===0;r.classList.toggle('s0',f);if(f)n++;});
+    d.querySelector('.cnt').textContent=n?n+' faltan':'';
+    no+=n;tot+=rows.length;
   });
-  box.querySelector('[data-sum]').innerHTML=si+' de '+tot+' presentes <small>· '+no+' faltan · '+(tot-si-no)+' sin marcar</small>';
-  const m=box.querySelectorAll('.meter i');m[0].style.width=(tot?si*100/tot:0)+'%';m[1].style.width=(tot?no*100/tot:0)+'%';
+  box.querySelector('[data-sum]').innerHTML=no+' faltan <small>de '+tot+' artículos</small>';
+  box.querySelector('.meter i').style.width=(tot?no*100/tot:0)+'%';
 }
 function photoGrid(l,sec){
   const ph=photosOf(l,sec);
@@ -386,16 +390,17 @@ function renderVisit(){
   }
   h+='<div class="row"><div class="field" style="flex:1;min-width:150px"><label for="f_fecha">Fecha</label><input type="date" id="f_fecha" data-in="fecha" value="'+esc(v.fecha)+'"></div>'+
     '<div class="field" style="flex:1;min-width:150px"><label for="f_rel">Relevó</label><input type="text" id="f_rel" data-in="relevador" value="'+esc(v.relevador)+'" autocomplete="off"></div></div>'+
-    '<div class="field"><span class="lbl">Líneas a relevar</span><div class="chips">'+LINEAS.map(l=>'<button type="button" class="chip" data-act="togglelinea" data-l="'+esc(l)+'" aria-pressed="'+v.lineas.includes(l)+'">'+esc(l)+'</button>').join('')+'</div></div></section>';
+    (v.cliente?'<div class="field"><span class="lbl">Líneas con mix en este canal</span>'+
+      (lineasDisponibles(v).length?'<div class="chips">'+lineasDisponibles(v).map(l=>'<button type="button" class="chip" data-act="togglelinea" data-l="'+esc(l)+'" aria-pressed="'+v.lineas.includes(l)+'">'+esc(l)+'</button>').join('')+'</div><span class="note">Las líneas sin artículos marcados para el canal “'+esc(canalEfectivo(v))+'” no se relevan.</span>':'<span class="note">'+(canalEfectivo(v)?'Ninguna de tus líneas tiene mix en este canal.':'Este cliente tiene un canal sin mix definido. Elegí el canal en el desplegable de arriba.')+'</span>')+'</div>':'')+'</section>';
 
-  if(!v.lineas.length){h+='<p class="empty">Elegí al menos una línea para empezar.</p>';}
+  if(v.cliente&&!v.lineas.length){h+='<p class="empty">No hay líneas para relevar en este canal.</p>';}
   else if(v.cliente){
     if(S.idx>=v.lineas.length)S.idx=0;
     const l=v.lineas[S.idx],d=bd(l),g=d.gp,e=d.ex;
     h+='<div class="tabs" role="tablist">'+v.lineas.map((x,i)=>'<button class="tab" role="tab" data-act="tab" data-i="'+i+'" aria-selected="'+(i===S.idx)+'"><span class="dot '+lineStatus(x)+'"></span>'+esc(x)+'</button>').join('')+'</div>';
     h+='<section class="card"><h3>Góndola primaria<span class="sub">'+esc(l)+'</span></h3>'+field('¿Está presente en góndola?',seg('gp.presente',OPT.si,g.presente));
     if(g.presente==='Sí'){
-      h+=field('Mix (marcá cada artículo)',mixBlock(l,'gp'))+field('Planograma',seg('gp.plano',OPT.plano,g.plano))+
+      h+=field('¿Cumple el mix?',seg('gp.mixOk',OPT.si,g.mixOk)+(g.mixOk==='No'?'<span class="note">Marcá solo los artículos que faltan.</span>'+mixBlock(l,'gp'):''))+field('Planograma',seg('gp.plano',OPT.plano,g.plano))+
         field('Precio',seg('gp.precio',OPT.precio,g.precio)+(g.precio==='Con precio'?txt('gp.precioTxt',g.precioTxt,'Precio relevado (opcional)'):''))+
         field('POP adicional',seg('gp.pop',OPT.si,g.pop)+(g.pop==='Sí'?txt('gp.popTxt',g.popTxt,'¿Qué material? (cenefa, stopper, wobbler...)'):''));
     }
@@ -403,7 +408,7 @@ function renderVisit(){
     h+='<section class="card"><h3>Exhibición adicional<span class="sub">'+esc(l)+'</span></h3>'+field('¿Tiene exhibición adicional?',seg('ex.tiene',OPT.si,e.tiene));
     if(e.tiene==='Sí'){
       h+=field('Tipo (podés elegir más de uno)',seg('ex.tipos',OPT.tipos,e.tipos,true)+((e.tipos||[]).includes('Otro')?txt('ex.otroTxt',e.otroTxt,'Especificar tipo'):''))+
-        field('Mix (marcá cada artículo)',mixBlock(l,'ex'))+field('Planograma',seg('ex.plano',OPT.plano,e.plano))+
+        field('¿Cumple el mix?',seg('ex.mixOk',OPT.si,e.mixOk)+(e.mixOk==='No'?'<span class="note">Marcá solo los artículos que faltan.</span>'+mixBlock(l,'ex'):''))+field('Planograma',seg('ex.plano',OPT.plano,e.plano))+
         field('Precio',seg('ex.precio',OPT.precio,e.precio)+(e.precio==='Con precio'?txt('ex.precioTxt',e.precioTxt,'Precio relevado (opcional)'):''))+
         field('POP / material (del PDV o de la marca)',seg('ex.material',OPT.material,e.material))+
         field('Zona estratégica',seg('ex.zona',OPT.si,e.zona)+(e.zona==='Sí'?txt('ex.zonaTxt',e.zonaTxt,'Especificar (cabecera, caja, entrada...)'):''));
@@ -611,6 +616,11 @@ function goHome(){clearTimeout(saveTimer);(S.cur?dbPut(S.cur):Promise.resolve())
 
 app.addEventListener('input',ev=>{
   const t=ev.target;if(!S.cur)return;
+  if(t.dataset.filter!==undefined){
+    const box=t.closest('[data-mix]'),q=norm(t.value).trim();
+    box.querySelectorAll('details.cat').forEach(d=>{let any=false;d.querySelectorAll('.mx').forEach(r=>{const ok=!q||norm(r.textContent+' '+(d.dataset.cat||'')).indexOf(q)>-1;r.hidden=!ok;if(ok)any=true;});d.hidden=!any;if(q&&any)d.open=true;});
+    return;
+  }
   if(t.dataset.in){
     const p=t.dataset.in;
     if(p==='fecha'||p==='relevador'||p==='canalOverride'){S.cur[p]=t.value;if(p==='relevador')lsSet('sc_relevador',t.value);}
@@ -619,20 +629,26 @@ app.addEventListener('input',ev=>{
     markDirty();
   }else if(t.dataset.photo){const ph=S.cur.photos.find(x=>x.id===t.dataset.photo);if(ph){ph.note=t.value;markDirty();}}
 });
-app.addEventListener('change',ev=>{if(ev.target.id==='canalSel'){renderVisit();}});
+app.addEventListener('change',ev=>{if(ev.target.id==='canalSel'&&S.cur){S.cur.lineas=lineasDisponibles(S.cur);S.idx=0;markDirty();renderVisit();}});
 app.addEventListener('click',ev=>{
   const sg=ev.target.closest('.seg[data-path] button');
   if(sg&&S.cur){
     const box=sg.parentNode,path=box.dataset.path,val=sg.dataset.v;const d=bd(S.cur.lineas[S.idx]);
     if(box.dataset.multi){const arr=(getPath(d,path)||[]).slice();const i=arr.indexOf(val);if(i>-1)arr.splice(i,1);else arr.push(val);setPath(d,path,arr);}
     else setPath(d,path,getPath(d,path)===val?'':val);
+    const sec=path.split('.')[0];
+    if(path==='gp.mixOk'||path==='ex.mixOk'){
+      const x=d[sec];
+      if(x.mixOk==='No'){x.plano='No cumple';x.planoAuto=true;}
+      else if(x.planoAuto&&x.plano==='No cumple'){x.plano='';x.planoAuto=false;}
+    }else if(path==='gp.plano'||path==='ex.plano'){d[sec].planoAuto=false;}
     markDirty();renderVisit();return;
   }
   const mx=ev.target.closest('.mx button[data-mx]');
   if(mx&&S.cur){
-    const box=mx.closest('[data-mix]'),sku=mx.closest('.mx').dataset.sku,want=+mx.dataset.mx;
+    const box=mx.closest('[data-mix]'),sku=mx.closest('.mx').dataset.sku;
     const st=bd(box.dataset.linea)[box.dataset.mix].mix;
-    if(st[sku]===want)delete st[sku];else st[sku]=want;
+    if(st[sku]===0)delete st[sku];else st[sku]=0;
     markDirty();refreshMix(box);return;
   }
   const a=ev.target.closest('[data-act]');if(a)act(a.dataset.act,a,ev);
@@ -657,9 +673,9 @@ function act(name,el){
       if(i>-1){const n=photosOf(l).length;v.lineas.splice(i,1);if(n)toast('Se quitó '+l+'. Sus '+n+' fotos no van en el informe.');}
       else{v.lineas=LINEAS.filter(x=>x===l||v.lineas.includes(x));}
       markDirty();renderVisit();break;}
-    case 'pick':{const x=S.results[+el.dataset.i];if(!x)break;v.cliente=clientFromRow(x.r);v.canalOverride='';S.results=[];markDirty();renderVisit();
+    case 'pick':{const x=S.results[+el.dataset.i];if(!x)break;v.cliente=clientFromRow(x.r);v.canalOverride='';v.lineas=lineasDisponibles(v);S.idx=0;S.results=[];markDirty();renderVisit();
       if(!v.cliente.lat&&v.cliente.lat!==0)toast('Este cliente no tiene ubicación en el maestro. Podés registrar tu ubicación igual.',4000);break;}
-    case 'chgclient':v.cliente=null;v.canalOverride='';markDirty();renderVisit();break;
+    case 'chgclient':v.cliente=null;v.canalOverride='';v.lineas=[];markDirty();renderVisit();break;
     case 'near':
       toast('Buscando tu ubicación…',0);
       getPos().then(p=>{hideToast();v.gps=p;markDirty();S.results=nearbyClients(p.lat,p.lng).map(x=>({r:x[1],d:x[0]}));
@@ -669,7 +685,6 @@ function act(name,el){
       toast('Obteniendo ubicación…',0);
       getPos().then(p=>{hideToast();v.gps=p;markDirty();renderVisit();toast('Ubicación registrada.');},e=>{hideToast();geoError(e);});
       break;
-    case 'mixall':{const box=el.closest('[data-mix]');const st=bd(box.dataset.linea)[box.dataset.mix].mix;box.querySelectorAll('.mx').forEach(r=>{st[r.dataset.sku]=1;});markDirty();refreshMix(box);break;}
     case 'mixclear':{const box=el.closest('[data-mix]');const d=bd(box.dataset.linea)[box.dataset.mix];d.mix={};markDirty();refreshMix(box);break;}
     case 'addphoto':pendingSec=el.dataset.sec;$('photoInput').click();break;
     case 'delphoto':v.photos=v.photos.filter(p=>p.id!==el.dataset.id);markDirty();renderVisit();break;
