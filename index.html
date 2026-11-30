@@ -224,6 +224,8 @@ function setSave(t){$('saveState').textContent=t;}
 function markDirty(){if(!S.cur)return;S.cur.updated=Date.now();setSave('Guardando…');clearTimeout(saveTimer);saveTimer=setTimeout(()=>dbPut(S.cur).then(()=>setSave(idbOk?'Guardado en este dispositivo':'Sin guardado local')),400);}
 function newVisit(){return {id:uid(),fecha:todayISO(),relevador:lsGet('sc_relevador'),cliente:null,canalOverride:'',gps:null,lineas:[],data:{},photos:[],status:'draft',updated:Date.now()};}
 const isPilas=l=>l==='Rayovac'||l==='Rayovac USA';
+const COTIPO='Check out (retail)';
+const tiposEx=l=>isPilas(l)&&bd(l).gp.coPrincipal==='No'?[COTIPO].concat(OPT.tipos):OPT.tipos;
 function bd(l){const d=S.cur.data;if(!d[l])d[l]={gp:{mix:{}},ex:{tipos:[],mix:{}},obs:''};const x=d[l];if(!x.gp.mix)x.gp.mix={};if(!x.ex.mix)x.ex.mix={};if(!x.ex.tipos)x.ex.tipos=[];return x;}
 const getPath=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function setPath(o,p,v){const ks=p.split('.');const last=ks.pop();const t=ks.reduce((a,k)=>{if(a[k]==null)a[k]={};return a[k];},o);t[last]=v;}
@@ -255,10 +257,11 @@ function exRows(l){
   const e=bd(l).ex;
   if(e.tiene!=='Sí')return [['Línea',l],['Exhibición',e.tiene==='No'?'No tiene exhibición adicional':'Sin relevar']];
   const tipos=(e.tipos||[]).map(t=>t==='Otro'&&e.otroTxt?'Otro: '+e.otroTxt:t);
-  return [['Línea',l],['Tipo',tipos.length?tipos.join(', '):'Sin relevar'],['Mix',mixText(l,'ex')],['Planograma',e.plano||'Sin relevar'],
+  const cajas=(e.tipos||[]).includes(COTIPO)?[['Cajas con la marca (check out)',e.cajas||'Sin relevar']]:[];
+  return [['Línea',l],['Tipo',tipos.length?tipos.join(', '):'Sin relevar']].concat(cajas,[['Mix',mixText(l,'ex')],['Planograma',e.plano||'Sin relevar'],
     ['Precio',(e.precio||'Sin relevar')+(e.precio==='Con precio'&&e.precioTxt?' ('+e.precioTxt+')':'')],
     ['POP',(e.material||'Sin relevar')+(e.pop==='Sí'&&e.popTxt?' ('+e.popTxt+')':'')],
-    ['Zona estratégica',(e.zona||'Sin relevar')+(e.zona==='Sí'&&e.zonaTxt?' ('+e.zonaTxt+')':'')]];
+    ['Zona estratégica',(e.zona||'Sin relevar')+(e.zona==='Sí'&&e.zonaTxt?' ('+e.zonaTxt+')':'')]]);
 }
 function lineStatus(l){
   const d=bd(l);let n=0;if(d.gp.presente)n++;if(d.ex.tiene)n++;if(photosOf(l).length)n++;
@@ -412,7 +415,7 @@ function renderVisit(){
     h+=field('Fotos de góndola',photoGrid(l,'gp'))+'</section>';
     h+='<section class="card"><h3>Exhibición adicional<span class="sub">'+esc(l)+'</span></h3>'+field('¿Tiene exhibición adicional?',seg('ex.tiene',OPT.si,e.tiene));
     if(e.tiene==='Sí'){
-      h+=field('Tipo (podés elegir más de uno)',seg('ex.tipos',OPT.tipos,e.tipos,true)+((e.tipos||[]).includes('Otro')?txt('ex.otroTxt',e.otroTxt,'Especificar tipo'):''))+
+      h+=field('Tipo (podés elegir más de uno)',seg('ex.tipos',tiposEx(l),e.tipos,true)+((e.tipos||[]).includes(COTIPO)?txt('ex.cajas',e.cajas,'¿Cuántas cajas tienen la marca? (ej: 3 de 5)'):'')+((e.tipos||[]).includes('Otro')?txt('ex.otroTxt',e.otroTxt,'Especificar tipo'):''))+
         field('¿Cumple el mix?',seg('ex.mixOk',OPT.si,e.mixOk)+(e.mixOk==='No'?'<span class="note">Marcá solo los artículos que faltan.</span>'+mixBlock(l,'ex'):''))+field('Planograma',seg('ex.plano',OPT.plano,e.plano))+
         field('Precio',seg('ex.precio',OPT.precio,e.precio)+(e.precio==='Con precio'?txt('ex.precioTxt',e.precioTxt,'Precio relevado (opcional)'):''))+
         field('POP / material (del PDV o de la marca)',seg('ex.material',OPT.material,e.material))+
@@ -642,7 +645,7 @@ app.addEventListener('click',ev=>{
     if(box.dataset.multi){const arr=(getPath(d,path)||[]).slice();const i=arr.indexOf(val);if(i>-1)arr.splice(i,1);else arr.push(val);setPath(d,path,arr);}
     else setPath(d,path,getPath(d,path)===val?'':val);
     const sec=path.split('.')[0];
-    if(path==='gp.coPrincipal'){d.gp.presente=d.gp.coPrincipal?'Sí':'';}
+    if(path==='gp.coPrincipal'){d.gp.presente=d.gp.coPrincipal?'Sí':'';if(d.gp.coPrincipal!=='No')d.ex.tipos=(d.ex.tipos||[]).filter(t=>t!==COTIPO);}
     if(path==='gp.mixOk'||path==='ex.mixOk'){
       const x=d[sec];
       if(x.mixOk==='No'){x.plano='No cumple';x.planoAuto=true;}
