@@ -250,10 +250,8 @@ function mixStats(l,sec){
 function mixText(l,sec){
   const x=bd(l)[sec];const m=mixStats(l,sec);
   if(!x.mixOk)return 'Sin relevar';
-  if(!m.total)return x.mixOk==='Sí'?'Cumple':'No cumple';
-  if(x.mixOk==='Sí')return 'Cumple: '+m.total+' de '+m.total+' artículos presentes (100%)';
-  const pct=m.no?Math.min(99,Math.round(m.si*100/m.total)):100;
-  return m.no?'No cumple: faltan '+m.no+' de '+m.total+' artículos ('+pct+'% presente)':'No cumple (faltantes sin especificar)';
+  if(x.mixOk==='Sí')return 'Cumple';
+  return m.no?'Faltan '+m.no+(m.no===1?' artículo':' artículos'):'No cumple (faltantes sin especificar)';
 }
 function gpRows(l){
   const g=bd(l).gp;
